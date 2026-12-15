@@ -189,6 +189,19 @@ def api_post(session, path, payload=None):
     return session.post(BASE_URL + path, json=payload or {}, timeout=30)
 
 
+# HTTP 5xx 同連線層錯誤＝站方（或 Cloudflare 前沿）故障，同 API Key 無關。
+# 呢類失敗唔應該叫用戶「檢查憑證」，亦唔值得每個 cron 都推一次 TG。
+PLATFORM_FAILURE_RE = re.compile(
+    r"HTTP 5\d\d|timed out|Timeout|ConnectionError|Connection aborted|"
+    r"Max retries|SSLError|Name or service not known|Connection reset",
+    re.I,
+)
+
+
+def is_platform_failure(msg):
+    return bool(PLATFORM_FAILURE_RE.search(msg or ""))
+
+
 def list_servers(session):
     """面板嘅 /api/client 就係伺服器清單（/api/client/servers 係 404）"""
     r = api_get(session, "/api/client")
@@ -366,12 +379,21 @@ def build_summary(all_results):
     multi = len(all_results) > 1
     for r in all_results:
         if not r.get("ok") and not r.get("servers"):
+            msg = r.get("msg") or "API Key 無效或面板異常"
+            if is_platform_failure(msg):
+                # 站方故障：唔係用戶要處理嘅事，唔入 TG 內容。
+                log(f"⚠️ [{r['label']}] 站方故障，靜默處理：{msg[:120]}")
+                continue
             blocks.append([f"🚨 ACLClouds · 帳號異常（{r['label']}）",
-                           f"⚠️ {r.get('msg') or 'API Key 無效或面板異常'} · 請檢查憑證"])
+                           f"⚠️ {msg} · 請檢查憑證"])
             continue
         for row in (r.get("servers") or []):
             blocks.append(_render_block(row, account=r["label"] if multi else None))
     if not blocks:
+        # 全部帳號都係站方故障 → 回傳空字串，主流程唔推 TG。
+        if all((not r.get("ok")) and is_platform_failure(r.get("msg") or "")
+               for r in all_results):
+            return ""
         return "🟢 ACLClouds02 · 檢查完成（未發現伺服器實例）"
     return "\n\n".join("\n".join(b) for b in blocks)
 
@@ -393,8 +415,18 @@ def main():
     all_results = [process_account(label, key) for label, key in accounts]
 
     summary = build_summary(all_results)
-    print("\n" + summary + "\n")
-    send_tg(summary)
+    platform_only = all((not r.get("ok")) and is_platform_failure(r.get("msg") or "")
+                        for r in all_results)
+    if summary:
+        print("\n" + summary + "\n")
+        send_tg(summary)
+    else:
+        log("⚠️ 面板連唔上（站方故障）· 唔推 TG，等下個 cron 再試")
+
+    if platform_only:
+        # 唔標紅：紅叉每 12 小時響一次只會令人以為係自己嘅問題。
+        log("✅ 站方故障·本次靜默結束 (exit 0)")
+        return
 
     if any(not r.get("ok") for r in all_results) or \
        any(row.get("action") == "failed" for r in all_results for row in (r.get("servers") or [])):
