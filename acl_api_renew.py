@@ -46,7 +46,7 @@ API_KEYS_RAW = os.environ.get("ACL_API_KEYS", "").strip()
 SINGLE_KEY = os.environ.get("ACL_API_KEY", "ptlc_WFwzMNCtJ4vD3o5Fqf61jwfP09qYQixWclWgRHZvqM3").strip()
 
 TG_BOT_TOKEN = os.environ.get("TG_BOT_TOKEN", "").strip()
-TG_CHAT_ID = os.environ.get("TG_CHAT_ID", "").strip()
+TG_CHAT_ID = os.environ.get("TG_USER_ID", "").strip()
 
 DEBUG = os.environ.get("DEBUG", "0") == "1"
 
